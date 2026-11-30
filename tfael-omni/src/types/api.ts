@@ -41,6 +41,7 @@ export interface SessionInfo {
 export type Permission =
   | 'run_c2'
   | 'run_recon'
+  | 'run_photo_geo'
   | 'view_siem'
   | 'run_soar'
   | 'manage_forensics'
@@ -492,6 +493,62 @@ export interface OsintMetadataResult {
   gps?: { lat: number; lon: number; alt_m?: number; date?: string };
   tags?: Record<string, unknown>;
   note?: string;
+}
+
+// ── OSINT · Geolokasi Foto ──────────────────────────────────────────
+export interface PhotoGeoQuota {
+  limit: number;
+  used: number;
+  left: number;
+  window_hours: number;
+}
+
+/** Status fitur untuk pengguna yang sedang login. Bidang opsional hanya ada bila diizinkan. */
+export interface PhotoGeoInfo {
+  ok: boolean;
+  allowed: boolean;
+  enabled: boolean;
+  code: string;
+  reason: string;
+  ai_ready?: boolean;
+  ai_reason?: string;
+  people_blur?: boolean;
+  max_bytes?: number;
+  max_steps?: number;
+  provider?: string;
+  model?: string;
+  quota?: PhotoGeoQuota;
+}
+
+export type PhotoGeoVerdict = 'terverifikasi' | 'salah';
+
+export interface PhotoGeoCandidate {
+  lat: number;
+  lon: number;
+  radius_m: number;
+  tempat: string;
+  wilayah: string;
+  yakin: 'tinggi' | 'sedang' | 'rendah';
+  bukti: string[];
+  /** Diturunkan server dari radius. */
+  tingkat: 'jalan' | 'kota' | 'wilayah' | 'negara';
+  sumber: 'metadata' | 'ai';
+  verdict?: PhotoGeoVerdict;
+}
+
+export interface PhotoGeoJob {
+  ok: boolean;
+  job_id: string;
+  status: 'ready' | 'running' | 'done' | 'error';
+  sha256: string;
+  narration: string[];
+  candidates: PhotoGeoCandidate[];
+  unknown: boolean;
+  reasons: string[];
+  rejected: string;
+  error: string;
+  steps: number;
+  has_image: boolean;
 }
 
 /** Scan history entry (stored in localStorage) */

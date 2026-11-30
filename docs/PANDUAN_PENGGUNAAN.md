@@ -97,6 +97,20 @@ Nomor telepon dan pelat nomor hanya diuraikan menjadi operator dan kode wilayah.
 - **Riwayat Scan** memuat penelusuran yang pernah dijalankan.
 - **Dossier & Pelacakan** memuat daftar sasaran beserta skor risikonya. Gunakan **Rename** dan **Hapus** untuk mengelolanya, serta **Lampirkan Hasil Scan** untuk menambahkan hasil penelusuran.
 
+**Geolokasi Foto**
+
+Tab **Geolokasi Foto** memperkirakan lokasi tempat pada sebuah foto. Tab ini hanya tampil untuk peran yang berizin, dan hanya berfungsi bila fiturnya diaktifkan di server (lihat README). Fitur ini menentukan lokasi tempat. Jangan memakainya untuk mengenali orang atau mencari keberadaan seseorang.
+
+1. Klik kotak unggah, lalu pilih foto JPEG, PNG, atau WebP. Jangan mengunggah foto potret atau foto yang menonjolkan orang.
+2. Isi **Alasan pencarian**. Alasan ini tercatat di jejak audit bersama hash foto.
+3. Centang **Subjek utama foto ini bukan orang**, lalu tekan **Baca lokasi**. Bila foto membawa koordinat GPS di metadatanya, koordinat itu tampil sebagai kandidat berlabel **dari metadata**. Langkah ini tidak memakai AI.
+4. Tekan **Pertajam dengan AI** untuk meminta model menebak lokasi dari isi gambar. Langkah ini mengirim foto tanpa metadata ke penyedia model dan memakai satu kuota. Panel **Narasi AI** menampilkan petunjuk yang sedang diperiksa.
+5. Baca daftar **Kandidat lokasi**. Tiap kandidat memuat nama tempat, wilayah, koordinat, radius ketidakpastian, tingkat ketelitian, dan bukti visualnya. Lingkaran di peta adalah radius itu: lokasi sebenarnya diperkirakan ada di dalamnya, bukan tepat di titik tengahnya.
+6. Tekan **Buka street view** untuk mencocokkan kandidat dengan pemandangan di lokasi. Tautan ini membuka Google Maps di tab baru.
+7. Setelah mencocokkannya sendiri, tandai kandidat dengan **Terverifikasi** atau **Salah**. Tanda ini masuk jejak audit.
+
+Hasil AI adalah perkiraan, bukan bukti. AI boleh menjawab tidak tahu, dan kandidatnya bisa salah walau tampak meyakinkan. Foto tidak disimpan di server: setelah AI selesai atau setelah 15 menit, foto dibuang dari memori.
+
 ## 5. SIEM: pemantauan keamanan siber
 
 1. Buka tab **Alert Queue**. Empat angka di atas menunjukkan jumlah alert per tingkat: **CRITICAL**, **HIGH**, **MEDIUM**, dan **LOW**.
@@ -155,7 +169,7 @@ Skor bot adalah indikasi statistik, bukan bukti. Periksa akun secara manual sebe
 Ruang kerja ini hanya tampil untuk peran yang berhak mengelola pengguna.
 
 - **User Management**: tekan **+ Tambah User** untuk membuat akun. Kolom **ROLE** mengatur peran. Tombol pada kolom **ACTIONS** dipakai untuk menonaktifkan atau mengaktifkan akun (⏸ dan ▶), mengatur ulang sandi (🔑), dan menghapus akun (🗑). Sandi sementara ditampilkan sekali setelah pengaturan ulang.
-- **RBAC Matrix**: tabel izin untuk tiap peran, yaitu KOMANDAN, ANALIS, OPERATOR, ADMIN, dan AUDITOR.
+- **RBAC Matrix**: tabel izin untuk tiap peran, yaitu KOMANDAN, ANALIS, OPERATOR, ADMIN, dan AUDITOR. Izin **Jalankan Geolokasi Foto** menentukan siapa yang melihat tab Geolokasi Foto.
 - **Audit Log**: catatan seluruh tindakan pengguna. Saring berdasarkan kategori (**Auth**, **Admin**, **Scan**, **Forensics**) dan hasil (**Success**, **Fail**). Tekan **Verify Chain** untuk memeriksa bahwa catatan audit tidak diubah.
 
 ## 10. Aplikasi agen Android

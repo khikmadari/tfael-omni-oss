@@ -135,6 +135,7 @@ import admin
 
 import osint_engine
 import engine_sitrep
+import engine_photo_geo
 from geo_convert import convert_coordinates
 
 
@@ -279,6 +280,24 @@ class TfaelOmniHandler(BaseHTTPRequestHandler):
             if not ok: return
             job_id = parsed.query.split("job_id=")[-1].split("&")[0] if "job_id=" in parsed.query else ""
             self._send_json(get_recon_job(job_id))
+            return
+
+        # Geolokasi Foto: status fitur dan status job. Izin dicek di sini karena PERM_BY_PATH hanya untuk POST.
+        if path == "/api/v2/osint/photo-geo/info":
+            sess, ok = self._require_auth()
+            if not ok: return
+            self._send_json(engine_photo_geo.info(sess))
+            return
+
+        if path == "/api/v2/osint/photo-geo/status":
+            sess, ok = self._require_auth()
+            if not ok: return
+            if not engine_photo_geo.allowed(sess):
+                self._send_json({"ok": False, "error": "Akses ditolak. Peran Anda tidak memiliki izin "
+                                 f"'{engine_photo_geo.PERM}'.", "code": "FORBIDDEN"}, status=403)
+                return
+            data, status = engine_photo_geo.job_status(sess, parse_qs(parsed.query).get("job_id", [""])[0])
+            self._send_json(data, status=status)
             return
 
         if path == "/api/v2/vision/cctv-list":
@@ -653,6 +672,15 @@ class TfaelOmniHandler(BaseHTTPRequestHandler):
     def _do_POST_inner(self):
         parsed = urlparse(self.path)
         path = parsed.path
+        # Rute unggah foto geolokasi dibatasi ukurannya sebelum badan permintaan dibaca ke memori.
+        if path.startswith("/api/v2/osint/photo-geo/"):
+            try:
+                too_big = int(self.headers.get("Content-Length", "0")) > engine_photo_geo.MAX_BODY_BYTES
+            except ValueError:
+                too_big = True
+            if too_big:
+                self._send_json({"ok": False, "error": "Foto terlalu besar.", "code": "TOO_LARGE"}, status=413)
+                return
         try:
             payload = self._read_json_body()
         except Exception as exc:
@@ -721,10 +749,13 @@ class TfaelOmniHandler(BaseHTTPRequestHandler):
             "/api/v2/routes/import": "run_c2",
             "/api/v2/routes/clear": "run_c2",
             "/api/v2/graph/rebuild": "run_recon",
+            "/api/v2/osint/photo-geo/start": engine_photo_geo.PERM,
+            "/api/v2/osint/photo-geo/refine": engine_photo_geo.PERM,
+            "/api/v2/osint/photo-geo/verdict": engine_photo_geo.PERM,
         }
 
         # Rate limiting: berat 10/mnt, medium 30/mnt (data dump besar), umum 120/mnt.
-        _heavy = {"/api/v2/targets/recon"}
+        _heavy = {"/api/v2/targets/recon", "/api/v2/osint/photo-geo/start", "/api/v2/osint/photo-geo/refine"}
         _medium = {"/api/v2/export", "/api/v2/targets/recon/status"}
         _limit = 10 if path in _heavy else 30 if path in _medium else 120
         if not _rate_ok(ip, path, _limit):
@@ -1092,6 +1123,22 @@ class TfaelOmniHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/v2/osint/"):
             sess, ok = self._require_auth()
             if not ok: return
+
+        # Geolokasi Foto. Sesi dan izin sudah dicek di atas; status fitur, air-gap, dan kuota dicek di engine.
+        if path == "/api/v2/osint/photo-geo/start":
+            data, status = engine_photo_geo.start(sess, ip, payload)
+            self._send_json(data, status=status)
+            return
+
+        if path == "/api/v2/osint/photo-geo/refine":
+            data, status = engine_photo_geo.refine(sess, ip, payload)
+            self._send_json(data, status=status)
+            return
+
+        if path == "/api/v2/osint/photo-geo/verdict":
+            data, status = engine_photo_geo.set_verdict(sess, ip, payload)
+            self._send_json(data, status=status)
+            return
 
         if path == "/api/v2/osint/search":
             query = payload.get("query", "").strip()

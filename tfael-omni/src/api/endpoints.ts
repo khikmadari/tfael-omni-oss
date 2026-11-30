@@ -18,6 +18,7 @@ import type {
   CentralityResult, CommunityResult, ShortestPathResult,
   ThreatScoreResult, AttackPathResult, TargetProfileResult,
   SoarPlaybookRequest, ApiResponse, CctvCamera, KGNode, KGEdge,
+  PhotoGeoInfo, PhotoGeoJob, PhotoGeoQuota, PhotoGeoVerdict,
 } from '@/types/api';
 
 // ── Overview (keeps full ApiResult for ETag / 304 support) ─────────
@@ -159,6 +160,31 @@ export function osintEmailHeader(rawHeader: string) {
 
 export function osintMetadata(dataB64: string, filename: string) {
   return apiPost<OsintMetadataResult>('/api/v2/osint/metadata', { data_b64: dataB64, filename }).then(r => r.data);
+}
+
+// Geolokasi Foto. Foto dikirim sebagai base64 dan hanya diproses di memori server.
+export function photoGeoInfo() {
+  return apiFetch<PhotoGeoInfo>('/api/v2/osint/photo-geo/info').then(r => r.data);
+}
+
+export function photoGeoStart(imageB64: string, reason: string, noPeople: boolean) {
+  return apiPost<PhotoGeoJob>('/api/v2/osint/photo-geo/start', {
+    image_b64: imageB64, reason, no_people: noPeople,
+  }).then(r => r.data);
+}
+
+export function photoGeoRefine(jobId: string) {
+  return apiPost<{ ok: boolean; job_id: string; status: string; quota: PhotoGeoQuota }>(
+    '/api/v2/osint/photo-geo/refine', { job_id: jobId },
+  ).then(r => r.data);
+}
+
+export function photoGeoStatus(jobId: string) {
+  return apiFetch<PhotoGeoJob>(`/api/v2/osint/photo-geo/status?job_id=${encodeURIComponent(jobId)}`).then(r => r.data);
+}
+
+export function photoGeoVerdict(jobId: string, index: number, verdict: PhotoGeoVerdict) {
+  return apiPost<PhotoGeoJob>('/api/v2/osint/photo-geo/verdict', { job_id: jobId, index, verdict }).then(r => r.data);
 }
 
 export function osintSaveToProfile(targetId: string, scannerData: OsintSearchResult, graphData?: { nodes: KGNode[]; edges: KGEdge[] } | null) {

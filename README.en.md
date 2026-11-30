@@ -59,7 +59,7 @@ The Android agent app with 2D and 3D maps:
 | Module | What it does |
 |---|---|
 | **C4ISR** | Tactical map, unit tracking, geofences, cell-tower geolocation, Cell-ID triangulation with least-squares, and analysis of public CCTV feeds. |
-| **OSINT** | Lookups for nine indicator types: domain, IP address, email, phone number, person name, username, vehicle plate, coordinates, and URL. |
+| **OSINT** | Lookups for nine indicator types: domain, IP address, email, phone number, person name, username, vehicle plate, coordinates, and URL. Also includes optional [photo geolocation](#photo-geolocation), which is off by default. |
 | **Intel Graph** | Knowledge graph, pattern of life, and target risk score. |
 | **Cyber-physical SIEM** | Detection rules mapped to MITRE ATT&CK, impossible-travel detection, and SOAR playbooks. |
 | **Digital forensics** | Evidence vault with a hash chain, EXIF and ELA checks, YARA rules, and PDF evidence reports. |
@@ -67,7 +67,7 @@ The Android agent app with 2D and 3D maps:
 | **SITREP** | Online news, earthquakes, and BMKG early weather warnings on one map. |
 | **Field agent** | Android app that reports position, battery, and cellular signal, with 2D and 3D maps. |
 
-Some features call outside services: OpenCellID/Unwired Labs, BMKG, GeoIP, and social media. Most outbound calls from the server can be turned off with `OMNI_AIRGAP=1`.
+Some features call outside services: OpenCellID/Unwired Labs, BMKG, GeoIP, social media, and an AI model provider when Photo Geolocation is enabled. Most outbound calls from the server can be turned off with `OMNI_AIRGAP=1`.
 
 ## Technology
 
@@ -239,6 +239,30 @@ These features only work when their libraries are installed. The server detects 
 | Speech transcription | `pip install faster-whisper` |
 | Object detection (YOLO) | `pip install ultralytics` |
 
+### Photo geolocation
+
+The **Geolokasi Foto** tab in OSINT Profiler estimates the place shown in a photo. GPS coordinates in the photo's metadata are read first, without AI. The user can then ask a vision model to guess the location from the image content. The result is at most three candidates on a map, each with an uncertainty radius and its visual evidence. This feature locates places. It does not recognize people and is not for finding where a person is.
+
+The feature is off by default. To enable it, start the server with `OMNI_PHOTO_GEO=1`, set `OMNI_PHOTO_GEO_MODEL` to a model name, and set `ANTHROPIC_API_KEY` to your API key. The first implementation uses the Claude API, and other providers can be added in `backend/engine_photo_geo.py`. Check first that your use fits the model provider's usage policy.
+
+Safeguards in place:
+
+- The feature is always off when `OMNI_AIRGAP=1`.
+- Only roles with the **Jalankan Geolokasi Foto** permission can use it. By default these are KOMANDAN and ANALIS, and you can change this in the RBAC Matrix.
+- Every search requires a reason. The reason, the photo hash, the user, and the time go into the audit log. The photo content is not recorded.
+- The photo is processed only in server memory and is never written to disk.
+- The photo is re-encoded before it is sent, so the model receives only the image, without EXIF, XMP, IPTC, or other data outside the image.
+- The model is told to ignore people and may answer that it does not know. A radius under 250 m is accepted only when the evidence is strong.
+- AI use is limited by a per-user quota per 24 hours (`OMNI_PHOTO_GEO_QUOTA`).
+
+Before choosing a model, measure its accuracy with your own photos that contain no people. Keep the photo folder outside the repo.
+
+```bash
+python tools/uji_geolokasi.py buat-csv data-uji/
+python tools/uji_geolokasi.py uji data-uji/ --model MODEL_NAME --uji-kering
+python tools/uji_geolokasi.py uji data-uji/ --model MODEL_NAME
+```
+
 ## Android app and radio
 
 The Android field-agent app is described in [`android/README.md`](android/README.md) (in Indonesian). The app's default server address must be replaced with your own server address under Pengaturan → Lanjutan (Settings → Advanced). Radio integration is described in [`docs/PANDUAN_RADIO.md`](docs/PANDUAN_RADIO.md).
@@ -254,10 +278,15 @@ The server is configured with these environment variables:
 | `OMNI_ALLOWED_ORIGINS` | Comma-separated list of origins allowed for cross-origin access. Empty means all CORS requests are rejected. | `https://console.markas.local` |
 | `OMNI_LOGIN_MAX_FAILS` | Failed logins before the account and IP are locked temporarily (default `5`). | `5` |
 | `OMNI_LOGIN_LOCK_SECONDS` | Lock duration in seconds (default `900`, which is 15 minutes). | `900` |
-| `OMNI_AIRGAP` | `1` turns off outbound calls to GeoIP, BMKG, cell geolocation services, and social media. | `1` |
+| `OMNI_AIRGAP` | `1` turns off outbound calls to GeoIP, BMKG, cell geolocation services, social media, and the Photo Geolocation model provider. | `1` |
 | `OMNI_DEMO` | `0` starts a clean server without sample data. | `0` |
 | `OMNI_DEMO_HINT` | `1` shares the agent key with the field app through `/api/v2/agent/demo-key` so it is easy to try. Do not enable it on a server in real use. | `1` |
 | `OMNI_DB_PATH` | Location of the database file if you want it outside the code folder. | `/data/tfael_omni.db` |
+| `OMNI_PHOTO_GEO` | `1` enables [Photo Geolocation](#photo-geolocation). Off by default. | `1` |
+| `OMNI_PHOTO_GEO_MODEL` | Name of the vision model for Photo Geolocation. Without it, only the metadata step runs. | `claude-haiku-5-5` |
+| `OMNI_PHOTO_GEO_QUOTA` | Number of AI searches per user per 24 hours (default `20`). `0` turns off the AI step. | `20` |
+| `OMNI_PHOTO_GEO_PROVIDER` | Model provider for Photo Geolocation (default `claude`). | `claude` |
+| `ANTHROPIC_API_KEY` | Claude API key for Photo Geolocation. Do not store it in the repo. | `sk-ant-...` |
 
 Example for real use on macOS or Linux:
 
@@ -289,6 +318,7 @@ python backend/server.py 8080
 - **APRS/LoRa radio awaits hardware validation.** The decoder exists in software but has never been tested with real radio hardware.
 - **The Android app is tested automatically on an emulator.** Every app change is built and tested in GitHub Actions. Testing on a range of physical phones is still limited.
 - **Twitter/X collection prefers the official API.** The fallback path through Nitter depends on public instances, many of which are no longer active.
+- **Photo Geolocation does not blur people yet.** The photo is sent to the model provider as it is, without metadata. For that reason the user must state that the main subject of the photo is not a person, and the model is told to refuse portraits. Automatic blurring of people is on the roadmap. Verified results also cannot be sent to the SITREP map yet.
 
 ## Contributing
 
@@ -318,4 +348,4 @@ This code is released under the MIT license; see [`LICENSE`](LICENSE). Optional 
 > [!WARNING]
 > TFAEL-OMNI is provided only for **educational purposes**, **authorized security research**, and **defensive OSINT investigations**. The developers accept no liability for misuse, unintended consequences, or legal action arising from the use of this software.
 
-You are fully responsible for how you use this software, including compliance with the laws that apply to you, such as Indonesia's Electronic Information and Transactions Law (UU ITE) and Personal Data Protection Law (UU PDP). The tracker link (`/checkin`), force GPS ping over binary SMS, and social media collection are dual-use features, so use them only with a valid legal basis and authorization.
+You are fully responsible for how you use this software, including compliance with the laws that apply to you, such as Indonesia's Electronic Information and Transactions Law (UU ITE) and Personal Data Protection Law (UU PDP). The tracker link (`/checkin`), force GPS ping over binary SMS, social media collection, and photo geolocation are dual-use features, so use them only with a valid legal basis and authorization.
