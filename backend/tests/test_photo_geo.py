@@ -123,6 +123,8 @@ def geo(monkeypatch):
                  "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_VERSION"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("OMNI_PHOTO_GEO", "1")
+    # Bawaan pengujian: pendeteksi orang tidak terpasang, apa pun isi lingkungan yang menjalankannya.
+    monkeypatch.setattr(engine_photo_geo, "people_blur_available", lambda: False)
     engine_photo_geo._JOBS.clear()
     yield engine_photo_geo
     engine_photo_geo._JOBS.clear()
@@ -526,6 +528,159 @@ def test_foto_dibuang_tepat_waktu_tanpa_permintaan_baru(geo, monkeypatch):
     while job["image"] is not None and time.time() < deadline:
         time.sleep(0.05)
     assert job["image"] is None
+
+
+# ---------------------------------------------------------------------------
+# Penyamaran orang (pendeteksi tiruan; YOLO sungguhan tidak dipakai di pengujian)
+# ---------------------------------------------------------------------------
+
+def make_textured_photo(size=(400, 300)):
+    """Foto uji bermotif, supaya penyamaran terlihat sebagai hilangnya detail."""
+    img = Image.new("RGB", size)
+    img.putdata([((x * 37) % 256, (y * 53) % 256, ((x + y) * 11) % 256) for y in range(size[1]) for x in range(size[0])])
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=95)
+    return out.getvalue()
+
+
+def use_detector(geo, monkeypatch, boxes):
+    monkeypatch.setattr(geo, "people_blur_available", lambda: True)
+    if isinstance(boxes, Exception):
+        def detect(image):
+            raise boxes
+    else:
+        def detect(image):
+            return list(boxes)
+    monkeypatch.setattr(geo, "detect_people", detect)
+
+
+def detail_level(img, box):
+    """Jumlah warna berbeda di dalam kotak: ukuran kasar banyaknya detail."""
+    return len(img.crop(box).getcolors(maxcolors=1 << 24))
+
+
+def test_orang_disamarkan_sebelum_disimpan_dan_dikirim(geo, monkeypatch):
+    box = (100, 80, 160, 200)  # 60x120 px dari 400x300 = 6% foto
+    use_detector(geo, monkeypatch, [box])
+    fake = use_provider(geo, monkeypatch, [answer(candidate())])
+    raw = make_textured_photo()
+    started, status = geo.start(ANALIS, IP, {**payload(raw), "no_people": False})  # centang tidak diperlukan
+    assert status == 200 and started["people_blurred"] == 1
+
+    original = Image.open(io.BytesIO(raw)).convert("RGB")
+    stored = Image.open(io.BytesIO(geo._JOBS[started["job_id"]]["image"])).convert("RGB")
+    inner, outside = (110, 90, 150, 190), (250, 80, 310, 200)
+    assert detail_level(stored, inner) < detail_level(original, inner) / 5
+    assert detail_level(stored, outside) > detail_level(original, outside) / 2
+
+    geo.refine(ANALIS, IP, {"job_id": started["job_id"]})
+    wait_done(geo, ANALIS, started["job_id"])
+    sent = Image.open(io.BytesIO(fake.calls[0]["turns"][0]["image"])).convert("RGB")
+    assert detail_level(sent, inner) < detail_level(original, inner) / 5
+    assert "penyamaran orang: 1 orang" in audit_rows(geo)[0]["detail"]
+    assert geo.info(ANALIS)["people_blur"] is True
+
+
+def test_tanpa_orang_tidak_ada_yang_disamarkan(geo, monkeypatch):
+    use_detector(geo, monkeypatch, [])
+    raw = make_textured_photo()
+    started, _ = geo.start(ANALIS, IP, payload(raw))
+    assert started["people_blurred"] == 0
+    stored = Image.open(io.BytesIO(geo._JOBS[started["job_id"]]["image"])).convert("RGB")
+    original = Image.open(io.BytesIO(raw)).convert("RGB")
+    assert detail_level(stored, (100, 80, 160, 200)) > detail_level(original, (100, 80, 160, 200)) / 2
+
+
+def test_foto_dengan_subjek_utama_orang_ditolak(geo, monkeypatch):
+    use_detector(geo, monkeypatch, [(50, 20, 250, 290)])  # 200x270 px = 45% foto
+    data, status = geo.start(ANALIS, IP, payload(make_textured_photo()))
+    assert status == 400 and data["code"] == "PEOPLE_MAIN_SUBJECT" and geo._JOBS == {}
+    (row,) = audit_rows(geo)
+    assert row["result"] == "DITOLAK" and row["target_ref"].startswith("sha256:")
+
+
+def test_ambang_subjek_utama(geo):
+    size = (1000, 1000)
+    assert geo.people_are_main_subject(size, []) is False
+    assert geo.people_are_main_subject(size, [(0, 0, 400, 400)]) is False               # 16%
+    assert geo.people_are_main_subject(size, [(0, 0, 500, 500)]) is True                # 25%
+    assert geo.people_are_main_subject(size, [(0, 0, 400, 400)] * 3) is True            # 48% bersama-sama
+    assert geo.people_are_main_subject(size, [(0, 0, 300, 300)] * 3) is False           # 27% bersama-sama
+
+
+def test_pendeteksi_gagal_berarti_foto_tidak_diproses(geo, monkeypatch):
+    use_detector(geo, monkeypatch, RuntimeError("model rusak /jalur/internal"))
+    data, status = geo.start(ANALIS, IP, payload(make_textured_photo()))
+    assert status == 500 and data["code"] == "PEOPLE_DETECTOR_FAILED" and "internal" not in data["error"]
+    assert geo._JOBS == {} and audit_rows(geo)[0]["result"] == "GAGAL"
+
+
+def test_tanpa_pendeteksi_centang_tetap_wajib(geo):
+    data, status = geo.start(ANALIS, IP, {**payload(make_photo()), "no_people": False})
+    assert status == 400 and data["code"] == "NO_CONFIRM"
+    started, _ = geo.start(ANALIS, IP, payload(make_photo()))
+    assert started["people_blurred"] is None
+    assert "pendeteksi tidak terpasang" in audit_rows(geo)[0]["detail"]
+
+
+# ---------------------------------------------------------------------------
+# Kirim kandidat terverifikasi ke peta C4ISR
+# ---------------------------------------------------------------------------
+
+def use_map(geo, monkeypatch, fail=False):
+    saved = []
+
+    def add(**kwargs):
+        if fail:
+            raise RuntimeError("basis data terkunci")
+        saved.append(kwargs)
+        return {"ok": True, "anno_id": f"ANN-{len(saved)}", "kind": kwargs["kind"]}
+
+    monkeypatch.setattr(geo, "_add_annotation", add)
+    return saved
+
+
+def test_kirim_ke_peta_hanya_untuk_kandidat_terverifikasi(geo, monkeypatch):
+    saved = use_map(geo, monkeypatch)
+    nakal = candidate(radius_m=400, tempat='Alun-alun <img src=x onerror="alert(1)"> & taman')
+    _, data = run_ai(geo, monkeypatch, [answer(nakal)])
+    job_id = data["job_id"]
+    out, status = geo.send_to_map(ANALIS, IP, {"job_id": job_id, "index": 0})
+    assert status == 409 and out["code"] == "NOT_VERIFIED" and saved == []
+
+    geo.set_verdict(ANALIS, IP, {"job_id": job_id, "index": 0, "verdict": "terverifikasi"})
+    out, status = geo.send_to_map(ANALIS, IP, {"job_id": job_id, "index": 0})
+    assert status == 200 and out["candidates"][0]["on_map"] is True
+    circle, pin = saved
+    assert (circle["kind"], circle["radius_m"]) == ("circle", 400) and (pin["kind"], pin["radius_m"]) == ("marker", 0.0)
+    for anno in saved:
+        assert (anno["lat"], anno["lon"], anno["created_by"]) == (-6.2, 106.8, "analis.intel")
+        assert not set(anno["label"]) & set("<>&\"'`")
+        assert anno["label"].startswith("Geolokasi foto: Alun-alun") and "radius 400 m" in anno["label"]
+
+    assert geo.send_to_map(ANALIS, IP, {"job_id": job_id, "index": 0})[0]["code"] == "ALREADY_SENT"
+    assert geo.set_verdict(ANALIS, IP, {"job_id": job_id, "index": 0, "verdict": "salah"})[0]["code"] == "ALREADY_SENT"
+    assert geo.send_to_map(ANALIS_LAIN, IP, {"job_id": job_id, "index": 0})[1] == 404
+    assert geo.send_to_map(ANALIS, IP, {"job_id": job_id, "index": 9})[1] == 400
+    assert len(saved) == 2
+    row = audit_rows(geo)[-1]
+    assert row["action"] == "Geolokasi foto: kirim ke peta C4ISR" and "anotasi ANN-1, ANN-2" in row["detail"]
+
+
+def test_kirim_ke_peta_gagal_bisa_diulang(geo, monkeypatch):
+    use_map(geo, monkeypatch, fail=True)
+    _, data = run_ai(geo, monkeypatch, [answer(candidate())])
+    geo.set_verdict(ANALIS, IP, {"job_id": data["job_id"], "index": 0, "verdict": "terverifikasi"})
+    out, status = geo.send_to_map(ANALIS, IP, {"job_id": data["job_id"], "index": 0})
+    assert status == 500 and out["code"] == "MAP_FAILED"
+    saved = use_map(geo, monkeypatch)
+    assert geo.send_to_map(ANALIS, IP, {"job_id": data["job_id"], "index": 0})[1] == 200 and len(saved) == 2
+
+
+def test_kirim_ke_peta_mati_bersama_fitur(geo, monkeypatch):
+    saved = use_map(geo, monkeypatch)
+    monkeypatch.setenv("OMNI_AIRGAP", "1")
+    assert geo.send_to_map(ANALIS, IP, {"job_id": "x", "index": 0})[0]["code"] == "AIRGAP" and saved == []
 
 
 # ---------------------------------------------------------------------------

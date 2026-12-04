@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { ApiError } from '@/api/client';
 import {
-  photoGeoInfo, photoGeoRefine, photoGeoStart, photoGeoStatus, photoGeoVerdict,
+  photoGeoInfo, photoGeoRefine, photoGeoSendToMap, photoGeoStart, photoGeoStatus, photoGeoVerdict,
 } from '@/api/endpoints';
 import type { PhotoGeoCandidate, PhotoGeoInfo, PhotoGeoJob, PhotoGeoVerdict } from '@/types/api';
 import { useToast } from '@/hooks/useToast';
@@ -185,6 +185,16 @@ export function PhotoGeo({ active }: PhotoGeoProps) {
     }
   }, [job, toast]);
 
+  const handleSendToMap = useCallback(async (index: number) => {
+    if (!job) return;
+    try {
+      setJob(await photoGeoSendToMap(job.job_id, index));
+      toast('Kandidat dikirim ke peta C4ISR', 'ok');
+    } catch (e) {
+      toast(errorText(e, 'Kandidat tidak bisa dikirim ke peta.'), 'error');
+    }
+  }, [job, toast]);
+
   // ── Fitur tidak tersedia ────────────────────────────────────────────
   if (!info) {
     return <EmptyState title={infoError || 'Memuat status fitur…'} />;
@@ -201,7 +211,8 @@ export function PhotoGeo({ active }: PhotoGeoProps) {
 
   const quota = info.quota;
   const quotaLeft = quota?.left ?? 0;
-  const canStart = !!file && !job && !busy && reason.trim().length >= MIN_REASON && noPeople;
+  const autoBlur = !!info.people_blur;
+  const canStart = !!file && !job && !busy && reason.trim().length >= MIN_REASON && (noPeople || autoBlur);
   const canRefine = !!job && (job.status === 'ready' || job.status === 'error') && job.has_image
     && !busy && !!info.ai_ready && quotaLeft > 0;
   const candidates = job?.candidates ?? [];
@@ -247,21 +258,35 @@ export function PhotoGeo({ active }: PhotoGeoProps) {
             onChange={e => setReason(e.target.value)}
           />
 
-          <label className="mt-2.5 flex cursor-pointer items-start gap-2 text-xs leading-snug text-foreground">
-            <input
-              type="checkbox"
-              className="mt-0.5 accent-primary"
-              checked={noPeople}
-              disabled={!!job}
-              onChange={e => setNoPeople(e.target.checked)}
-            />
-            <span>Subjek utama foto ini bukan orang.</span>
-          </label>
-          {!info.people_blur && (
-            <p className="mt-1.5 text-[11px] leading-snug text-foreground-muted">
-              Penyamaran orang belum tersedia. Jangan mengunggah foto potret atau foto yang menonjolkan orang.
+          {autoBlur ? (
+            <p className="mt-2.5 text-[11px] leading-snug text-foreground-muted">
+              Orang di foto disamarkan otomatis sebelum foto dikirim ke model, dan foto yang subjek utamanya orang ditolak.
               Fitur ini hanya untuk menentukan lokasi tempat.
+              {job && job.people_blurred !== null && (
+                <span className="text-foreground">
+                  {job.people_blurred > 0
+                    ? ` Pada foto ini ${job.people_blurred} orang disamarkan.`
+                    : ' Tidak ada orang yang terdeteksi pada foto ini.'}
+                </span>
+              )}
             </p>
+          ) : (
+            <>
+              <label className="mt-2.5 flex cursor-pointer items-start gap-2 text-xs leading-snug text-foreground">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 accent-primary"
+                  checked={noPeople}
+                  disabled={!!job}
+                  onChange={e => setNoPeople(e.target.checked)}
+                />
+                <span>Subjek utama foto ini bukan orang.</span>
+              </label>
+              <p className="mt-1.5 text-[11px] leading-snug text-foreground-muted">
+                Penyamaran orang tidak aktif di server ini. Jangan mengunggah foto potret atau foto yang menonjolkan orang.
+                Fitur ini hanya untuk menentukan lokasi tempat.
+              </p>
+            </>
           )}
 
           {error && (
@@ -381,7 +406,7 @@ export function PhotoGeo({ active }: PhotoGeoProps) {
                     <Button
                       size="sm"
                       variant={c.verdict === 'terverifikasi' ? 'primary' : 'default'}
-                      disabled={job.status === 'running'}
+                      disabled={job.status === 'running' || !!c.on_map}
                       aria-pressed={c.verdict === 'terverifikasi'}
                       onClick={() => handleVerdict(i, 'terverifikasi')}
                     >
@@ -390,12 +415,19 @@ export function PhotoGeo({ active }: PhotoGeoProps) {
                     <Button
                       size="sm"
                       variant={c.verdict === 'salah' ? 'danger' : 'default'}
-                      disabled={job.status === 'running'}
+                      disabled={job.status === 'running' || !!c.on_map}
                       aria-pressed={c.verdict === 'salah'}
                       onClick={() => handleVerdict(i, 'salah')}
                     >
                       Salah
                     </Button>
+                    {c.on_map ? (
+                      <span className="font-mono text-[10px] uppercase text-accent-olive">Sudah di peta C4ISR</span>
+                    ) : c.verdict === 'terverifikasi' && (
+                      <Button size="sm" disabled={job.status === 'running'} onClick={() => handleSendToMap(i)}>
+                        Kirim ke peta C4ISR
+                      </Button>
+                    )}
                   </div>
                 </div>
               ))}

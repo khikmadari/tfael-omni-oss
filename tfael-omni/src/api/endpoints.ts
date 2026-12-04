@@ -187,6 +187,10 @@ export function photoGeoVerdict(jobId: string, index: number, verdict: PhotoGeoV
   return apiPost<PhotoGeoJob>('/api/v2/osint/photo-geo/verdict', { job_id: jobId, index, verdict }).then(r => r.data);
 }
 
+export function photoGeoSendToMap(jobId: string, index: number) {
+  return apiPost<PhotoGeoJob>('/api/v2/osint/photo-geo/send-to-map', { job_id: jobId, index }).then(r => r.data);
+}
+
 export function osintSaveToProfile(targetId: string, scannerData: OsintSearchResult, graphData?: { nodes: KGNode[]; edges: KGEdge[] } | null) {
   return apiPost<ApiResponse>('/api/v2/osint/save-to-profile', {
     target_id: targetId, scanner_data: scannerData, graph_data: graphData ?? null,

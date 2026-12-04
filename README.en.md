@@ -237,7 +237,7 @@ These features only work when their libraries are installed. The server detects 
 | YARA rule scanning | `pip install yara-python` |
 | OCR (reading text in images) | `pip install pytesseract` and the Tesseract program: `brew install tesseract` (macOS) or `winget install UB-Mannheim.TesseractOCR` (Windows) |
 | Speech transcription | `pip install faster-whisper` |
-| Object detection (YOLO) | `pip install ultralytics` |
+| Object detection (YOLO), including blurring people in Photo Geolocation | `pip install ultralytics` |
 
 ### Photo geolocation
 
@@ -252,8 +252,11 @@ Safeguards in place:
 - Every search requires a reason. The reason, the photo hash, the user, and the time go into the audit log. The photo content is not recorded.
 - The photo is processed only in server memory and is never written to disk.
 - The photo is re-encoded before it is sent, so the model receives only the image, without EXIF, XMP, IPTC, or other data outside the image.
+- When YOLO is installed (see the table above), people in the photo are blurred before it is sent, and photos whose main subject is a person are refused. Without YOLO, the user must state that the main subject of the photo is not a person.
 - The model is told to ignore people and may answer that it does not know. A radius under 250 m is accepted only when the evidence is strong.
 - AI use is limited by a per-user quota per 24 hours (`OMNI_PHOTO_GEO_QUOTA`).
+
+A candidate marked as verified can be sent to the C4ISR map. It appears there as a radius circle and a labelled pin.
 
 Before choosing a model, measure its accuracy with your own photos that contain no people. Keep the photo folder outside the repo.
 
@@ -318,7 +321,7 @@ python backend/server.py 8080
 - **APRS/LoRa radio awaits hardware validation.** The decoder exists in software but has never been tested with real radio hardware.
 - **The Android app is tested automatically on an emulator.** Every app change is built and tested in GitHub Actions. Testing on a range of physical phones is still limited.
 - **Twitter/X collection prefers the official API.** The fallback path through Nitter depends on public instances, many of which are no longer active.
-- **Photo Geolocation does not blur people yet.** The photo is sent to the model provider as it is, without metadata. For that reason the user must state that the main subject of the photo is not a person, and the model is told to refuse portraits. Automatic blurring of people is on the roadmap. Verified results also cannot be sent to the SITREP map yet.
+- **Blurring people in Photo Geolocation depends on YOLO.** Blurring only runs when `ultralytics` is installed, and the detector can miss people who are small or partly hidden. Without YOLO, the photo is sent to the model provider unblurred, so the user must state that the main subject of the photo is not a person. Verified results can be sent to the C4ISR map, but not to the SITREP map yet.
 
 ## Contributing
 

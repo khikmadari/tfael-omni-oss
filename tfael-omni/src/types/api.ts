@@ -534,6 +534,8 @@ export interface PhotoGeoCandidate {
   tingkat: 'jalan' | 'kota' | 'wilayah' | 'negara';
   sumber: 'metadata' | 'ai';
   verdict?: PhotoGeoVerdict;
+  /** true setelah kandidat dikirim ke peta C4ISR. */
+  on_map?: boolean;
 }
 
 export interface PhotoGeoJob {
@@ -549,6 +551,8 @@ export interface PhotoGeoJob {
   error: string;
   steps: number;
   has_image: boolean;
+  /** Jumlah orang yang disamarkan; null bila pendeteksi orang tidak terpasang di server. */
+  people_blurred: number | null;
 }
 
 /** Scan history entry (stored in localStorage) */

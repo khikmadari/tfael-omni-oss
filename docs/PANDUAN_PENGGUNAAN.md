@@ -103,11 +103,12 @@ Tab **Geolokasi Foto** memperkirakan lokasi tempat pada sebuah foto. Tab ini han
 
 1. Klik kotak unggah, lalu pilih foto JPEG, PNG, atau WebP. Jangan mengunggah foto potret atau foto yang menonjolkan orang.
 2. Isi **Alasan pencarian**. Alasan ini tercatat di jejak audit bersama hash foto.
-3. Centang **Subjek utama foto ini bukan orang**, lalu tekan **Baca lokasi**. Bila foto membawa koordinat GPS di metadatanya, koordinat itu tampil sebagai kandidat berlabel **dari metadata**. Langkah ini tidak memakai AI.
+3. Tekan **Baca lokasi**. Bila server memasang YOLO, orang di foto disamarkan otomatis dan foto yang subjek utamanya orang ditolak. Bila tidak, centang dulu **Subjek utama foto ini bukan orang**. Bila foto membawa koordinat GPS di metadatanya, koordinat itu tampil sebagai kandidat berlabel **dari metadata**. Langkah ini tidak memakai AI.
 4. Tekan **Pertajam dengan AI** untuk meminta model menebak lokasi dari isi gambar. Langkah ini mengirim foto tanpa metadata ke penyedia model dan memakai satu kuota. Panel **Narasi AI** menampilkan petunjuk yang sedang diperiksa.
 5. Baca daftar **Kandidat lokasi**. Tiap kandidat memuat nama tempat, wilayah, koordinat, radius ketidakpastian, tingkat ketelitian, dan bukti visualnya. Lingkaran di peta adalah radius itu: lokasi sebenarnya diperkirakan ada di dalamnya, bukan tepat di titik tengahnya.
 6. Tekan **Buka street view** untuk mencocokkan kandidat dengan pemandangan di lokasi. Tautan ini membuka Google Maps di tab baru.
 7. Setelah mencocokkannya sendiri, tandai kandidat dengan **Terverifikasi** atau **Salah**. Tanda ini masuk jejak audit.
+8. Pada kandidat yang terverifikasi, tekan **Kirim ke peta C4ISR** bila lokasinya perlu dilihat tim. Kandidat tampil di peta C4ISR sebagai lingkaran radius dan pin berlabel. Setelah dikirim, tandanya tidak bisa diubah lagi; bila keliru, hapus anotasinya di C4ISR.
 
 Hasil AI adalah perkiraan, bukan bukti. AI boleh menjawab tidak tahu, dan kandidatnya bisa salah walau tampak meyakinkan. Foto tidak disimpan di server: setelah AI selesai atau setelah 15 menit, foto dibuang dari memori.
 

@@ -752,6 +752,7 @@ class TfaelOmniHandler(BaseHTTPRequestHandler):
             "/api/v2/osint/photo-geo/start": engine_photo_geo.PERM,
             "/api/v2/osint/photo-geo/refine": engine_photo_geo.PERM,
             "/api/v2/osint/photo-geo/verdict": engine_photo_geo.PERM,
+            "/api/v2/osint/photo-geo/send-to-map": engine_photo_geo.PERM,
         }
 
         # Rate limiting: berat 10/mnt, medium 30/mnt (data dump besar), umum 120/mnt.
@@ -1137,6 +1138,11 @@ class TfaelOmniHandler(BaseHTTPRequestHandler):
 
         if path == "/api/v2/osint/photo-geo/verdict":
             data, status = engine_photo_geo.set_verdict(sess, ip, payload)
+            self._send_json(data, status=status)
+            return
+
+        if path == "/api/v2/osint/photo-geo/send-to-map":
+            data, status = engine_photo_geo.send_to_map(sess, ip, payload)
             self._send_json(data, status=status)
             return
 

@@ -17,9 +17,10 @@ Fitur ini bukan pengenal orang. Pengaman yang berlaku di berkas ini:
   MIN_RADIUS_M hanya diterima bila buktinya kuat.
 - Pemakaian AI dibatasi kuota per pengguna per 24 jam (OMNI_PHOTO_GEO_QUOTA).
 
-Yang BELUM ada: penyamaran orang sebelum foto dikirim. Repo ini belum punya pendeteksi orang
-yang selalu terpasang, jadi untuk sementara pengguna wajib menyatakan bahwa subjek utama foto
-bukan orang, dan model diminta menolak foto potret.
+Penyamaran orang memakai YOLO, yang opsional (pip install ultralytics). Bila terpasang, orang
+di foto disamarkan sebelum foto disimpan di memori, dan foto yang subjek utamanya orang ditolak.
+Bila tidak terpasang, pengguna wajib menyatakan bahwa subjek utama foto bukan orang, dan model
+diminta menolak foto potret.
 """
 
 from __future__ import annotations
@@ -27,10 +28,12 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import importlib.util
 import io
 import json
 import math
 import os
+import re
 import secrets
 import threading
 import time
@@ -63,7 +66,13 @@ AUDIT_CATEGORY = "OSINT"
 ACTION_UPLOAD = "Geolokasi foto: unggah"
 ACTION_AI = "Geolokasi foto: pertajam AI"
 ACTION_VERDICT = "Geolokasi foto: tandai"
+ACTION_MAP = "Geolokasi foto: kirim ke peta C4ISR"
 VERDICTS = ("terverifikasi", "salah")
+MAP_COLOR = "#93ad57"
+
+PEOPLE_CONF = 0.25          # ambang deteksi orang; sengaja rendah supaya lebih banyak yang tersamarkan
+PEOPLE_MAIN_SHARE = 0.25    # satu orang menutupi bagian sebesar ini dari foto = subjek utama
+PEOPLE_TOTAL_SHARE = 0.40   # atau semua orang bersama-sama menutupi bagian sebesar ini
 
 Reply = Tuple[Dict[str, Any], int]
 
@@ -323,6 +332,63 @@ def crop_jpeg(img: Any, box: Tuple[float, float, float, float]) -> bytes:
     return encode_jpeg(part, SEND_MAX_SIDE)
 
 
+# ------------------------------------------------------------- Penyamaran orang
+
+class PeopleDetectorError(RuntimeError):
+    """Pendeteksi orang terpasang tetapi gagal. Foto tidak boleh diteruskan tanpa disamarkan."""
+
+
+def people_blur_available() -> bool:
+    """True bila pendeteksi orang (YOLO lewat ultralytics) terpasang. Tidak memuat modelnya."""
+    try:
+        return importlib.util.find_spec("ultralytics") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def detect_people(image: Any) -> List[Tuple[float, float, float, float]]:
+    """Kotak (x0, y0, x1, y1) tiap orang di gambar, dalam piksel. Memakai pendeteksi di forensic_ai."""
+    import forensic_ai
+
+    result = forensic_ai.detect_objects(encode_jpeg(image, quality=92), conf=PEOPLE_CONF)
+    if not result.get("available") or result.get("error"):
+        raise PeopleDetectorError(str(result.get("reason") or result.get("error") or "tidak tersedia"))
+    boxes = []
+    for det in result.get("detections", []):
+        if det.get("label") == "person":
+            x0, y0, x1, y1 = (float(v) for v in det["bbox"])
+            boxes.append((x0, y0, x1, y1))
+    return boxes
+
+
+def people_are_main_subject(size: Tuple[int, int], boxes: List[Tuple[float, float, float, float]]) -> bool:
+    """True bila orang mendominasi foto, yaitu foto potret atau foto kelompok dari dekat."""
+    area = float(size[0] * size[1])
+    shares = [max(0.0, x1 - x0) * max(0.0, y1 - y0) / area for x0, y0, x1, y1 in boxes]
+    return bool(shares) and (max(shares) >= PEOPLE_MAIN_SHARE or sum(shares) >= PEOPLE_TOTAL_SHARE)
+
+
+def blur_people(image: Any, boxes: List[Tuple[float, float, float, float]]) -> Any:
+    """Samarkan tiap kotak orang dengan mosaik kasar lalu blur, sehingga tidak bisa dikenali lagi."""
+    from PIL import Image, ImageFilter
+
+    out = image.copy()
+    width, height = out.size
+    for x0, y0, x1, y1 in boxes:
+        pad_x, pad_y = (x1 - x0) * 0.08, (y1 - y0) * 0.08
+        left, top = max(0, int(x0 - pad_x)), max(0, int(y0 - pad_y))
+        right, bottom = min(width, int(x1 + pad_x) + 1), min(height, int(y1 + pad_y) + 1)
+        if right - left < 2 or bottom - top < 2:
+            continue
+        region = out.crop((left, top, right, bottom))
+        w, h = region.size
+        block = max(1.0, min(w, h) / 5)  # kira-kira lima kotak mosaik pada sisi terpendek
+        small = region.resize((max(1, round(w / block)), max(1, round(h / block))), Image.BILINEAR)
+        region = small.resize((w, h), Image.NEAREST).filter(ImageFilter.GaussianBlur(max(2.0, block / 2)))
+        out.paste(region, (left, top))
+    return out
+
+
 # ----------------------------------------------------------------- Jawaban model
 
 SYSTEM_PROMPT = (
@@ -522,6 +588,7 @@ def _public(job_id: str, job: Dict[str, Any]) -> Dict[str, Any]:
         "narration": list(job["narration"]), "candidates": [dict(c) for c in job["candidates"]],
         "unknown": job["unknown"], "reasons": list(job["reasons"]), "rejected": job["rejected"],
         "error": job["error"], "steps": job["steps"], "has_image": job["image"] is not None,
+        "people_blurred": job["people_blurred"],
     }
 
 
@@ -541,7 +608,7 @@ def info(sess: Dict[str, Any]) -> Dict[str, Any]:
                 "reason": "Peran Anda tidak memiliki izin Geolokasi Foto."}
     enabled, code, reason = availability()
     out: Dict[str, Any] = {"ok": True, "allowed": True, "enabled": enabled, "code": code, "reason": reason,
-                           "ai_ready": False, "ai_reason": "", "people_blur": False,
+                           "ai_ready": False, "ai_reason": "", "people_blur": people_blur_available(),
                            "max_bytes": MAX_UPLOAD_BYTES, "max_steps": MAX_STEPS}
     if enabled:
         provider = get_provider()
@@ -562,7 +629,8 @@ def start(sess: Dict[str, Any], ip: str, payload: Dict[str, Any]) -> Reply:
     reason = _clean_reason(payload.get("reason"))
     if len(reason) < 5:
         return _err("Alasan pencarian wajib diisi, minimal 5 karakter.", "NO_REASON", 400)
-    if payload.get("no_people") is not True:
+    can_blur = people_blur_available()
+    if not can_blur and payload.get("no_people") is not True:
         return _err("Nyatakan dulu bahwa subjek utama foto bukan orang.", "NO_CONFIRM", 400)
     image_b64 = payload.get("image_b64")
     if not isinstance(image_b64, str) or not image_b64:
@@ -579,12 +647,29 @@ def start(sess: Dict[str, Any], ip: str, payload: Dict[str, Any]) -> Reply:
     except ImageError as exc:
         return _err(str(exc), "BAD_IMAGE", 400)
     del raw
+    action, target = f"{ACTION_UPLOAD} | alasan: {reason}", f"sha256:{sha256}"
+    people_blurred: Optional[int] = None  # None = pendeteksi tidak terpasang, jadi tidak ada penyamaran
+    if can_blur:
+        try:
+            boxes = detect_people(image)
+        except Exception as exc:
+            if not isinstance(exc, PeopleDetectorError):
+                traceback.print_exc()
+            admin.log_action(sess["username"], AUDIT_CATEGORY, action, target, "GAGAL", ip, "Pendeteksi orang gagal")
+            return _err("Pendeteksi orang gagal, jadi foto tidak diproses.", "PEOPLE_DETECTOR_FAILED", 500)
+        if people_are_main_subject(image.size, boxes):
+            admin.log_action(sess["username"], AUDIT_CATEGORY, action, target, "DITOLAK", ip,
+                             "Subjek utama foto adalah orang")
+            return _err("Foto ditolak karena subjek utamanya orang. Fitur ini hanya untuk lokasi tempat.",
+                        "PEOPLE_MAIN_SUBJECT", 400)
+        image = blur_people(image, boxes)  # hanya versi tersamar yang disimpan dan dikirim
+        people_blurred = len(boxes)
     job_id = secrets.token_urlsafe(16)
     job = {
         "owner": sess["username"], "created": time.time(), "status": "ready", "sha256": sha256,
         "reason": reason, "image": encode_jpeg(image, quality=92), "narration": [],
         "candidates": [metadata_candidate(gps)] if gps else [], "unknown": False, "reasons": [],
-        "rejected": "", "error": "", "steps": 0,
+        "rejected": "", "error": "", "steps": 0, "people_blurred": people_blurred,
     }
     with _LOCK:
         _purge_locked(job["created"])
@@ -593,9 +678,10 @@ def start(sess: Dict[str, Any], ip: str, payload: Dict[str, Any]) -> Reply:
     timer = threading.Timer(IMAGE_TTL_S + 0.5, _purge)  # foto dibuang tepat waktu walau tidak ada permintaan lagi
     timer.daemon = True
     timer.start()
-    admin.log_action(sess["username"], AUDIT_CATEGORY, f"{ACTION_UPLOAD} | alasan: {reason}",
-                     f"sha256:{sha256}", "SUKSES", ip,
-                     f"{image.size[0]}x{image.size[1]} px, GPS di metadata: {'ada' if gps else 'tidak ada'}")
+    blur_note = "pendeteksi tidak terpasang" if people_blurred is None else f"{people_blurred} orang"
+    admin.log_action(sess["username"], AUDIT_CATEGORY, action, target, "SUKSES", ip,
+                     f"{image.size[0]}x{image.size[1]} px, GPS di metadata: {'ada' if gps else 'tidak ada'}, "
+                     f"penyamaran orang: {blur_note}")
     return out, 200
 
 
@@ -713,9 +799,67 @@ def set_verdict(sess: Dict[str, Any], ip: str, payload: Dict[str, Any]) -> Reply
         if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(job["candidates"]):
             return _err("Kandidat tidak ditemukan.", "BAD_INDEX", 400)
         candidate = job["candidates"][index]
+        if candidate.get("on_map"):
+            return _err("Kandidat ini sudah dikirim ke peta C4ISR, jadi tandanya tidak bisa diubah. "
+                        "Bila keliru, hapus anotasinya di C4ISR.", "ALREADY_SENT", 409)
         candidate["verdict"] = verdict
         sha256, out = job["sha256"], _public(job_id, job)
     admin.log_action(sess["username"], AUDIT_CATEGORY, f"{ACTION_VERDICT} {verdict}", f"sha256:{sha256}",
                      "SUKSES", ip, f"kandidat {index + 1} ({candidate['sumber']}): {candidate['lat']}, "
                      f"{candidate['lon']} radius {candidate['radius_m']} m")
     return out, 200
+
+
+def _add_annotation(**kwargs: Any) -> Dict[str, Any]:
+    """Simpan satu anotasi peta C4ISR. Diimpor di sini supaya modul ini tetap ringan saat dipakai tools/."""
+    from engine_map import add_map_annotation
+
+    return add_map_annotation(**kwargs)
+
+
+def _map_label(candidate: Dict[str, Any], username: str) -> str:
+    """Label anotasi. Popup peta menampilkannya sebagai HTML, jadi karakter markup dibuang."""
+    radius = candidate["radius_m"]
+    radius_text = f"{radius} m" if radius < 1000 else f"{radius / 1000:.1f} km"
+    place = candidate["tempat"] or "tanpa nama tempat"
+    label = f"Geolokasi foto: {place} (radius {radius_text}, diverifikasi {username})"
+    return " ".join(re.sub(r"[<>&\"'`]", " ", label).split())[:160]
+
+
+def send_to_map(sess: Dict[str, Any], ip: str, payload: Dict[str, Any]) -> Reply:
+    """Kirim kandidat yang sudah ditandai terverifikasi ke peta C4ISR sebagai lingkaran radius dan pin."""
+    enabled, code, reason_off = availability()
+    if not enabled:
+        return _err(reason_off, code, 409)
+    job_id, index = payload.get("job_id"), payload.get("index")
+    with _LOCK:
+        job = _owned_locked(job_id, sess["username"])
+        if job is None:
+            return _err("Pencarian tidak ditemukan atau sudah kedaluwarsa.", "NO_JOB", 404)
+        if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(job["candidates"]):
+            return _err("Kandidat tidak ditemukan.", "BAD_INDEX", 400)
+        candidate = job["candidates"][index]
+        if candidate.get("verdict") != "terverifikasi":
+            return _err("Hanya kandidat yang sudah ditandai terverifikasi yang bisa dikirim ke peta.",
+                        "NOT_VERIFIED", 409)
+        if candidate.get("on_map"):
+            return _err("Kandidat ini sudah ada di peta C4ISR.", "ALREADY_SENT", 409)
+        candidate["on_map"] = True  # ditandai lebih dulu supaya dua permintaan bersamaan tidak mengirim dua kali
+        sha256 = job["sha256"]
+    common = {"lat": candidate["lat"], "lon": candidate["lon"], "label": _map_label(candidate, sess["username"]),
+              "color": MAP_COLOR, "created_by": sess["username"]}
+    try:
+        circle = _add_annotation(kind="circle", radius_m=candidate["radius_m"], **common)
+        time.sleep(0.005)  # id anotasi berbasis waktu; jeda kecil mencegah pin menimpa lingkarannya
+        pin = _add_annotation(kind="marker", radius_m=0.0, **common)
+    except Exception:
+        traceback.print_exc()
+        with _LOCK:
+            candidate["on_map"] = False
+        return _err("Anotasi peta tidak bisa disimpan.", "MAP_FAILED", 500)
+    admin.log_action(sess["username"], AUDIT_CATEGORY, ACTION_MAP, f"sha256:{sha256}", "SUKSES", ip,
+                     f"kandidat {index + 1} ({candidate['sumber']}): {candidate['lat']}, {candidate['lon']} "
+                     f"radius {candidate['radius_m']} m; anotasi {circle.get('anno_id')}, {pin.get('anno_id')}")
+    with _LOCK:
+        return _public(job_id, job), 200
+

@@ -235,7 +235,7 @@ Fitur berikut hanya aktif bila pustakanya dipasang. Server mendeteksinya sendiri
 | Pemindaian YARA rules | `pip install yara-python` |
 | OCR (membaca teks pada gambar) | `pip install pytesseract` dan program Tesseract: `brew install tesseract` (macOS) atau `winget install UB-Mannheim.TesseractOCR` (Windows) |
 | Transkripsi suara | `pip install faster-whisper` |
-| Deteksi objek (YOLO) | `pip install ultralytics` |
+| Deteksi objek (YOLO), termasuk penyamaran orang di Geolokasi Foto | `pip install ultralytics` |
 
 ### Geolokasi Foto
 
@@ -250,8 +250,11 @@ Pengaman yang berlaku:
 - Setiap pencarian wajib disertai alasan. Alasan, hash foto, pelaku, dan waktunya masuk jejak audit. Isi foto tidak dicatat.
 - Foto hanya diproses di memori server dan tidak disimpan ke disk.
 - Foto di-encode ulang sebelum dikirim, sehingga model hanya menerima gambarnya tanpa EXIF, XMP, IPTC, maupun data lain di luar gambar.
+- Bila YOLO terpasang (lihat tabel di atas), orang di foto disamarkan sebelum foto dikirim, dan foto yang subjek utamanya orang ditolak. Tanpa YOLO, pengguna wajib menyatakan bahwa subjek utama foto bukan orang.
 - Model diminta mengabaikan orang dan boleh menjawab tidak tahu. Radius di bawah 250 m hanya diterima bila buktinya kuat.
 - Pemakaian AI dibatasi kuota per pengguna per 24 jam (`OMNI_PHOTO_GEO_QUOTA`).
+
+Kandidat yang sudah ditandai terverifikasi dapat dikirim ke peta C4ISR. Di sana kandidat tampil sebagai lingkaran radius dan pin berlabel.
 
 Sebelum memilih model, ukur akurasinya dengan foto milik sendiri yang tidak memuat orang. Simpan folder fotonya di luar repo.
 
@@ -316,7 +319,7 @@ python backend/server.py 8080
 - **Radio APRS/LoRa menunggu validasi perangkat keras.** Dekodernya sudah tersedia di sisi perangkat lunak, tetapi belum pernah diuji dengan perangkat radio asli.
 - **Aplikasi Android diuji otomatis di emulator.** Setiap perubahan aplikasi dibangun dan diuji di GitHub Actions. Pengujian pada beragam ponsel fisik masih terbatas.
 - **Data Twitter/X mengutamakan API resmi.** Jalur cadangan melalui Nitter bergantung pada instance publik yang kini banyak tidak aktif.
-- **Geolokasi Foto belum menyamarkan orang.** Foto dikirim ke penyedia model apa adanya, tanpa metadata. Karena itu pengguna wajib menyatakan bahwa subjek utama foto bukan orang, dan model diminta menolak foto potret. Penyamaran orang secara otomatis masuk peta jalan. Hasil yang sudah terverifikasi juga belum dapat dikirim ke peta SITREP.
+- **Penyamaran orang di Geolokasi Foto bergantung pada YOLO.** Penyamaran hanya berjalan bila `ultralytics` terpasang, dan pendeteksi bisa melewatkan orang yang kecil atau tertutup. Tanpa YOLO, foto dikirim ke penyedia model tanpa penyamaran, sehingga pengguna wajib menyatakan bahwa subjek utama foto bukan orang. Hasil terverifikasi dapat dikirim ke peta C4ISR, tetapi belum ke peta SITREP.
 
 ## Berkontribusi
 

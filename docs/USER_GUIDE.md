@@ -103,11 +103,12 @@ The **Geolokasi Foto** tab estimates the place shown in a photo. The tab only ap
 
 1. Click the upload box, then choose a JPEG, PNG, or WebP photo. Do not upload portraits or photos that feature people.
 2. Fill in **Alasan pencarian** (search reason). The reason is recorded in the audit log together with the photo hash.
-3. Tick **Subjek utama foto ini bukan orang** (the main subject of this photo is not a person), then press **Baca lokasi**. If the photo carries GPS coordinates in its metadata, they appear as a candidate labelled **dari metadata**. This step does not use AI.
+3. Press **Baca lokasi**. If the server has YOLO installed, people in the photo are blurred automatically and photos whose main subject is a person are refused. If not, first tick **Subjek utama foto ini bukan orang** (the main subject of this photo is not a person). If the photo carries GPS coordinates in its metadata, they appear as a candidate labelled **dari metadata**. This step does not use AI.
 4. Press **Pertajam dengan AI** to ask the model to guess the location from the image content. This step sends the photo, without metadata, to the model provider and uses one unit of quota. The **Narasi AI** panel shows the clues being examined.
 5. Read the **Kandidat lokasi** list. Each candidate has a place name, region, coordinates, uncertainty radius, precision level, and visual evidence. The circle on the map is that radius: the real location is expected to be inside it, not exactly at its center.
 6. Press **Buka street view** to compare a candidate with the view at that location. The link opens Google Maps in a new tab.
 7. After checking it yourself, mark the candidate with **Terverifikasi** (verified) or **Salah** (wrong). The mark goes into the audit log.
+8. On a verified candidate, press **Kirim ke peta C4ISR** if the team needs to see the location. The candidate appears on the C4ISR map as a radius circle and a labelled pin. Once sent, its mark can no longer be changed; if it is wrong, delete the annotation in C4ISR.
 
 AI results are estimates, not evidence. The AI may answer that it does not know, and a candidate can be wrong even when it looks convincing. The photo is not stored on the server: once the AI finishes, or after 15 minutes, it is dropped from memory.
 
