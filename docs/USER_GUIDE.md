@@ -97,6 +97,21 @@ Phone numbers and vehicle plates are only broken down into carrier and region co
 - **Riwayat Scan** lists the lookups you have run.
 - **Dossier & Pelacakan** lists targets with their risk scores. Use **Rename** and **Hapus** (delete) to manage them, and **Lampirkan Hasil Scan** to add a lookup result.
 
+**Photo geolocation**
+
+The **Geolokasi Foto** tab estimates the place shown in a photo. The tab only appears for roles with the permission, and it only works when the feature is enabled on the server (see the README). This feature locates places. Do not use it to recognize people or to find where a person is.
+
+1. Click the upload box, then choose a JPEG, PNG, or WebP photo. Do not upload portraits or photos that feature people.
+2. Fill in **Alasan pencarian** (search reason). The reason is recorded in the audit log together with the photo hash.
+3. Press **Baca lokasi**. If the server has YOLO installed, people in the photo are blurred automatically and photos whose main subject is a person are refused. If not, first tick **Subjek utama foto ini bukan orang** (the main subject of this photo is not a person). If the photo carries GPS coordinates in its metadata, they appear as a candidate labelled **dari metadata**. This step does not use AI.
+4. Press **Pertajam dengan AI** to ask the model to guess the location from the image content. This step sends the photo, without metadata, to the model provider and uses one unit of quota. The **Narasi AI** panel shows the clues being examined.
+5. Read the **Kandidat lokasi** list. Each candidate has a place name, region, coordinates, uncertainty radius, precision level, and visual evidence. The circle on the map is that radius: the real location is expected to be inside it, not exactly at its center.
+6. Press **Buka street view** to compare a candidate with the view at that location. The link opens Google Maps in a new tab.
+7. After checking it yourself, mark the candidate with **Terverifikasi** (verified) or **Salah** (wrong). The mark goes into the audit log.
+8. On a verified candidate, press **Kirim ke peta C4ISR** if the team needs to see the location. The candidate appears on the C4ISR map as a radius circle and a labelled pin. Once sent, its mark can no longer be changed; if it is wrong, delete the annotation in C4ISR.
+
+AI results are estimates, not evidence. The AI may answer that it does not know, and a candidate can be wrong even when it looks convincing. The photo is not stored on the server: once the AI finishes, or after 15 minutes, it is dropped from memory.
+
 ## 5. SIEM: cyber security monitoring
 
 1. Open the **Alert Queue** tab. The four numbers at the top count alerts by level: **CRITICAL**, **HIGH**, **MEDIUM**, and **LOW**.
@@ -155,7 +170,7 @@ A bot score is a statistical indication, not proof. Check accounts by hand befor
 This workspace only appears for roles allowed to manage users.
 
 - **User Management**: press **+ Tambah User** to create an account. The **ROLE** column sets the role. The buttons in the **ACTIONS** column deactivate or activate an account (⏸ and ▶), reset its password (🔑), and delete it (🗑). The temporary password is shown once after a reset.
-- **RBAC Matrix**: the permission table for each role: KOMANDAN, ANALIS, OPERATOR, ADMIN, and AUDITOR.
+- **RBAC Matrix**: the permission table for each role: KOMANDAN, ANALIS, OPERATOR, ADMIN, and AUDITOR. The **Jalankan Geolokasi Foto** permission decides who sees the Geolokasi Foto tab.
 - **Audit Log**: the record of every user action. Filter by category (**Auth**, **Admin**, **Scan**, **Forensics**) and result (**Success**, **Fail**). Press **Verify Chain** to check that the audit record has not been altered.
 
 ## 10. Android agent app

@@ -77,3 +77,7 @@ frontend/unduh/
 # Bahan presentasi lokal dan sisa penulisan ulang riwayat git.
 submission/
 .git-rewrite/
+
+# Foto uji akurasi geolokasi (membawa koordinat GPS; simpan di luar repo)
+data-uji/
+

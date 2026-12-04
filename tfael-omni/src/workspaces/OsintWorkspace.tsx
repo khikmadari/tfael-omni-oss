@@ -1,9 +1,9 @@
 // ═══════════════════════════════════════════════════════════════════════
 // TFAEL-OMNI — OSINT Profiler Workspace
-// 4 inner tabs: Riwayat Scan, Scanner, Knowledge Graph, Dossier
+// Inner tabs: Riwayat Scan, Scanner, Knowledge Graph, Dossier, dan Geolokasi Foto (hanya untuk peran berizin)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useMemo, useRef } from 'react';
 import type { OsintSearchResult, OsintSearchType, ScanHistoryEntry, KGNode, KGEdge } from '@/types/api';
 import {
   osintSearch, osintUsername, osintEmail, osintDomain,
@@ -11,6 +11,7 @@ import {
 } from '@/api/endpoints';
 import { HISTORY_KEY, HISTORY_MAX } from '@/components/osint/helpers';
 import { useToast } from '@/hooks/useToast';
+import { useAuth } from '@/context/AuthContext';
 
 import { SubTabs } from '@/components/ui/Tabs/Tabs';
 import { Panel } from '@/components/ui/Panel/Panel';
@@ -21,8 +22,9 @@ import { KnowledgeGraph } from '@/components/osint/KnowledgeGraph/KnowledgeGraph
 import { EmailHeader } from '@/components/osint/EmailHeader/EmailHeader';
 import { MetadataExtractor } from '@/components/osint/MetadataExtractor/MetadataExtractor';
 import { TargetDossier } from '@/components/osint/TargetDossier/TargetDossier';
+import { PhotoGeo } from '@/components/osint/PhotoGeo/PhotoGeo';
 
-type OsintTab = 'history' | 'scanner' | 'graph' | 'dossier';
+type OsintTab = 'history' | 'scanner' | 'graph' | 'dossier' | 'photogeo';
 
 const INNER_TABS = [
   { id: 'history',  label: 'Riwayat Scan' },
@@ -30,6 +32,7 @@ const INNER_TABS = [
   { id: 'graph',    label: 'Knowledge Graph' },
   { id: 'dossier',  label: 'Dossier & Pelacakan' },
 ];
+const PHOTO_GEO_TAB = { id: 'photogeo', label: 'Geolokasi Foto' };
 
 // ── localStorage helpers ───────────────────────────────────────────────
 
@@ -62,6 +65,13 @@ export default function OsintWorkspace() {
   const [kgEdges, setKgEdges] = useState<KGEdge[]>([]);
 
   const { toast } = useToast();
+
+  // Tab Geolokasi Foto hanya muncul untuk peran berizin. Sekali dibuka, panelnya tetap terpasang
+  // (disembunyikan saat tab lain aktif) supaya pencarian yang sedang berjalan tidak hilang.
+  const { hasPerm } = useAuth();
+  const canPhotoGeo = hasPerm('run_photo_geo');
+  const tabs = useMemo(() => (canPhotoGeo ? [...INNER_TABS, PHOTO_GEO_TAB] : INNER_TABS), [canPhotoGeo]);
+  const [photoGeoOpened, setPhotoGeoOpened] = useState(false);
 
   // ── Scan ──────────────────────────────────────────────────────────────
 
@@ -203,9 +213,12 @@ export default function OsintWorkspace() {
     <div className="flex flex-col flex-1 overflow-hidden">
       {/* Inner tabs */}
       <SubTabs
-        tabs={INNER_TABS}
+        tabs={tabs}
         active={tab}
-        onChange={id => setTab(id as OsintTab)}
+        onChange={id => {
+          setTab(id as OsintTab);
+          if (id === 'photogeo') setPhotoGeoOpened(true);
+        }}
       />
 
       {/* Tab content */}
@@ -269,6 +282,13 @@ export default function OsintWorkspace() {
             scanResult={scanResult}
             graphData={graphData}
           />
+        )}
+
+        {/* ── Geolokasi Foto ──────────────────────────────────────── */}
+        {canPhotoGeo && photoGeoOpened && (
+          <div className={tab === 'photogeo' ? undefined : 'hidden'}>
+            <PhotoGeo active={tab === 'photogeo'} />
+          </div>
         )}
       </div>
     </div>

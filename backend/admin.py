@@ -24,6 +24,7 @@ PERMISSIONS = [
     ("view_c4isr", "Lihat Peta C4ISR & Unit"),
     ("run_c2", "Kirim Perintah C2 / Force GPS Ping"),
     ("run_recon", "Jalankan Profiling OSINT"),
+    ("run_photo_geo", "Jalankan Geolokasi Foto"),
     ("view_siem", "Lihat SIEM & Soket Host"),
     ("run_soar", "Eksekusi Playbook SOAR / Isolasi"),
     ("manage_forensics", "Kelola Brankas Bukti Forensik"),
@@ -36,17 +37,17 @@ PERMISSIONS = [
 # Izin bawaan per peran (True = diizinkan)
 DEFAULT_MATRIX = {
     "KOMANDAN":  {p[0]: True for p in PERMISSIONS},
-    "ANALIS":    {"view_c4isr": True, "run_c2": False, "run_recon": True, "view_siem": True,
-                  "run_soar": False, "manage_forensics": True, "print_bap": True,
+    "ANALIS":    {"view_c4isr": True, "run_c2": False, "run_recon": True, "run_photo_geo": True,
+                  "view_siem": True, "run_soar": False, "manage_forensics": True, "print_bap": True,
                   "manage_users": False, "view_audit": True, "manage_config": False},
-    "OPERATOR":  {"view_c4isr": True, "run_c2": True, "run_recon": True, "view_siem": True,
-                  "run_soar": True, "manage_forensics": False, "print_bap": False,
+    "OPERATOR":  {"view_c4isr": True, "run_c2": True, "run_recon": True, "run_photo_geo": False,
+                  "view_siem": True, "run_soar": True, "manage_forensics": False, "print_bap": False,
                   "manage_users": False, "view_audit": False, "manage_config": False},
-    "ADMIN":     {"view_c4isr": True, "run_c2": False, "run_recon": False, "view_siem": True,
-                  "run_soar": False, "manage_forensics": False, "print_bap": False,
+    "ADMIN":     {"view_c4isr": True, "run_c2": False, "run_recon": False, "run_photo_geo": False,
+                  "view_siem": True, "run_soar": False, "manage_forensics": False, "print_bap": False,
                   "manage_users": True, "view_audit": True, "manage_config": True},
-    "AUDITOR":   {"view_c4isr": True, "run_c2": False, "run_recon": False, "view_siem": True,
-                  "run_soar": False, "manage_forensics": False, "print_bap": False,
+    "AUDITOR":   {"view_c4isr": True, "run_c2": False, "run_recon": False, "run_photo_geo": False,
+                  "view_siem": True, "run_soar": False, "manage_forensics": False, "print_bap": False,
                   "manage_users": False, "view_audit": True, "manage_config": False},
 }
 
@@ -191,6 +192,19 @@ def log_action(actor="SYSTEM", category="SISTEM", action="", target_ref="",
     role = _role_of(conn, actor)
     _log(conn, actor, role, category, action, target_ref, result, source_ip, detail)
     conn.commit(); conn.close()
+
+
+def count_actions(actor: str, category: str, action_prefix: str, result: str, since: str) -> int:
+    """Hitung baris audit satu aktor sejak waktu tertentu (ISO UTC) yang aksinya berawalan action_prefix.
+    Dipakai untuk kuota, supaya hitungannya berasal dari catatan yang sama dengan jejak audit."""
+    conn = _conn()
+    row = conn.execute(
+        "SELECT COUNT(*) AS c FROM admin_audit_log WHERE actor=? AND category=? AND result=? "
+        "AND timestamp>=? AND substr(action, 1, ?)=?",
+        (actor, category, result, since, len(action_prefix), action_prefix),
+    ).fetchone()
+    conn.close()
+    return int(row["c"])
 
 
 def _role_of(conn, actor) -> str:

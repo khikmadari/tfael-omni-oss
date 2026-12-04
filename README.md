@@ -57,7 +57,7 @@ Aplikasi agen Android dengan peta 2D dan 3D:
 | Modul | Fungsi |
 |---|---|
 | **C4ISR** | Peta taktis, pelacakan unit, geofence, geolokasi menara seluler, triangulasi Cell-ID dengan metode least-squares, dan analisis CCTV publik. |
-| **OSINT** | Penelusuran sembilan jenis indikator: domain, alamat IP, surel, nomor telepon, nama orang, nama pengguna, pelat nomor kendaraan, koordinat, dan URL. |
+| **OSINT** | Penelusuran sembilan jenis indikator: domain, alamat IP, surel, nomor telepon, nama orang, nama pengguna, pelat nomor kendaraan, koordinat, dan URL. Tersedia juga [geolokasi foto](#geolokasi-foto) yang opsional dan mati secara bawaan. |
 | **Intel Graph** | Knowledge graph, pattern of life, dan skor risiko sasaran. |
 | **SIEM siber-fisik** | Aturan deteksi dengan pemetaan MITRE ATT&CK, deteksi impossible travel, dan playbook SOAR. |
 | **Forensik digital** | Evidence vault dengan hash chain, pemeriksaan EXIF dan ELA, YARA rules, serta berita acara dalam bentuk PDF. |
@@ -65,7 +65,7 @@ Aplikasi agen Android dengan peta 2D dan 3D:
 | **SITREP** | Berita daring, gempa, dan peringatan dini cuaca BMKG pada satu peta. |
 | **Agen lapangan** | Aplikasi Android untuk melaporkan posisi, baterai, dan sinyal seluler, dengan peta 2D dan 3D. |
 
-Sebagian fitur memanggil layanan luar, yaitu OpenCellID/Unwired Labs, BMKG, GeoIP, dan media sosial. Sebagian besar panggilan keluar dari server dapat dimatikan dengan `OMNI_AIRGAP=1`.
+Sebagian fitur memanggil layanan luar, yaitu OpenCellID/Unwired Labs, BMKG, GeoIP, media sosial, dan penyedia model AI bila Geolokasi Foto diaktifkan. Sebagian besar panggilan keluar dari server dapat dimatikan dengan `OMNI_AIRGAP=1`.
 
 ## Teknologi
 
@@ -235,7 +235,34 @@ Fitur berikut hanya aktif bila pustakanya dipasang. Server mendeteksinya sendiri
 | Pemindaian YARA rules | `pip install yara-python` |
 | OCR (membaca teks pada gambar) | `pip install pytesseract` dan program Tesseract: `brew install tesseract` (macOS) atau `winget install UB-Mannheim.TesseractOCR` (Windows) |
 | Transkripsi suara | `pip install faster-whisper` |
-| Deteksi objek (YOLO) | `pip install ultralytics` |
+| Deteksi objek (YOLO), termasuk penyamaran orang di Geolokasi Foto | `pip install ultralytics` |
+
+### Geolokasi Foto
+
+Tab **Geolokasi Foto** di OSINT Profiler memperkirakan lokasi tempat pada sebuah foto. Koordinat GPS di metadata foto dibaca lebih dulu tanpa AI. Setelah itu pengguna dapat meminta model vision menebak lokasi dari isi gambar. Hasilnya paling banyak tiga kandidat di peta, masing-masing dengan radius ketidakpastian dan bukti visualnya. Fitur ini menentukan lokasi tempat. Fitur ini tidak mengenali orang dan bukan untuk mencari keberadaan seseorang.
+
+Fitur ini mati secara bawaan. Untuk mengaktifkannya, jalankan server dengan `OMNI_PHOTO_GEO=1`, isi `OMNI_PHOTO_GEO_MODEL` dengan nama model, dan isi `ANTHROPIC_API_KEY` dengan kunci API Anda. Implementasi pertama memakai Claude API, dan penyedia lain dapat ditambahkan di `backend/engine_photo_geo.py`. Periksa lebih dulu apakah pemakaian Anda sesuai dengan kebijakan penggunaan penyedia model.
+
+Pengaman yang berlaku:
+
+- Fitur selalu mati saat `OMNI_AIRGAP=1`.
+- Hanya peran dengan izin **Jalankan Geolokasi Foto** yang dapat memakainya. Bawaannya KOMANDAN dan ANALIS, dan dapat diubah di RBAC Matrix.
+- Setiap pencarian wajib disertai alasan. Alasan, hash foto, pelaku, dan waktunya masuk jejak audit. Isi foto tidak dicatat.
+- Foto hanya diproses di memori server dan tidak disimpan ke disk.
+- Foto di-encode ulang sebelum dikirim, sehingga model hanya menerima gambarnya tanpa EXIF, XMP, IPTC, maupun data lain di luar gambar.
+- Bila YOLO terpasang (lihat tabel di atas), orang di foto disamarkan sebelum foto dikirim, dan foto yang subjek utamanya orang ditolak. Tanpa YOLO, pengguna wajib menyatakan bahwa subjek utama foto bukan orang.
+- Model diminta mengabaikan orang dan boleh menjawab tidak tahu. Radius di bawah 250 m hanya diterima bila buktinya kuat.
+- Pemakaian AI dibatasi kuota per pengguna per 24 jam (`OMNI_PHOTO_GEO_QUOTA`).
+
+Kandidat yang sudah ditandai terverifikasi dapat dikirim ke peta C4ISR. Di sana kandidat tampil sebagai lingkaran radius dan pin berlabel.
+
+Sebelum memilih model, ukur akurasinya dengan foto milik sendiri yang tidak memuat orang. Simpan folder fotonya di luar repo.
+
+```bash
+python tools/uji_geolokasi.py buat-csv data-uji/
+python tools/uji_geolokasi.py uji data-uji/ --model NAMA_MODEL --uji-kering
+python tools/uji_geolokasi.py uji data-uji/ --model NAMA_MODEL
+```
 
 ## Aplikasi Android dan radio
 
@@ -252,10 +279,15 @@ Server diatur melalui environment variable berikut:
 | `OMNI_ALLOWED_ORIGINS` | Daftar origin yang boleh mengakses lintas-asal, dipisah koma. Kosong berarti semua permintaan CORS ditolak. | `https://console.markas.local` |
 | `OMNI_LOGIN_MAX_FAILS` | Jumlah gagal login sebelum akun dan IP terkunci sementara (bawaan `5`). | `5` |
 | `OMNI_LOGIN_LOCK_SECONDS` | Lama penguncian dalam detik (bawaan `900`, yaitu 15 menit). | `900` |
-| `OMNI_AIRGAP` | `1` untuk mematikan panggilan keluar ke GeoIP, BMKG, layanan geolokasi sel, dan media sosial. | `1` |
+| `OMNI_AIRGAP` | `1` untuk mematikan panggilan keluar ke GeoIP, BMKG, layanan geolokasi sel, media sosial, dan penyedia model Geolokasi Foto. | `1` |
 | `OMNI_DEMO` | `0` untuk server bersih tanpa data contoh. | `0` |
 | `OMNI_DEMO_HINT` | `1` untuk membagikan kunci agen ke aplikasi lapangan melalui `/api/v2/agent/demo-key` agar mudah dicoba. Jangan diaktifkan pada server yang dipakai sungguhan. | `1` |
 | `OMNI_DB_PATH` | Letak berkas basis data bila ingin disimpan di luar folder kode. | `/data/tfael_omni.db` |
+| `OMNI_PHOTO_GEO` | `1` untuk mengaktifkan [Geolokasi Foto](#geolokasi-foto). Bawaannya mati. | `1` |
+| `OMNI_PHOTO_GEO_MODEL` | Nama model vision untuk Geolokasi Foto. Tanpa variabel ini, hanya langkah metadata yang berjalan. | `claude-haiku-5-5` |
+| `OMNI_PHOTO_GEO_QUOTA` | Jumlah pencarian AI per pengguna per 24 jam (bawaan `20`). `0` mematikan langkah AI. | `20` |
+| `OMNI_PHOTO_GEO_PROVIDER` | Penyedia model untuk Geolokasi Foto (bawaan `claude`). | `claude` |
+| `ANTHROPIC_API_KEY` | Kunci Claude API untuk Geolokasi Foto. Jangan menyimpannya di repo. | `sk-ant-...` |
 
 Contoh menjalankan server untuk pemakaian sungguhan di macOS atau Linux:
 
@@ -287,6 +319,7 @@ python backend/server.py 8080
 - **Radio APRS/LoRa menunggu validasi perangkat keras.** Dekodernya sudah tersedia di sisi perangkat lunak, tetapi belum pernah diuji dengan perangkat radio asli.
 - **Aplikasi Android diuji otomatis di emulator.** Setiap perubahan aplikasi dibangun dan diuji di GitHub Actions. Pengujian pada beragam ponsel fisik masih terbatas.
 - **Data Twitter/X mengutamakan API resmi.** Jalur cadangan melalui Nitter bergantung pada instance publik yang kini banyak tidak aktif.
+- **Penyamaran orang di Geolokasi Foto bergantung pada YOLO.** Penyamaran hanya berjalan bila `ultralytics` terpasang, dan pendeteksi bisa melewatkan orang yang kecil atau tertutup. Tanpa YOLO, foto dikirim ke penyedia model tanpa penyamaran, sehingga pengguna wajib menyatakan bahwa subjek utama foto bukan orang. Hasil terverifikasi dapat dikirim ke peta C4ISR, tetapi belum ke peta SITREP.
 
 ## Berkontribusi
 
@@ -316,4 +349,4 @@ Kode ini dirilis dengan lisensi MIT; lihat berkas [`LICENSE`](LICENSE). Pustaka 
 > [!WARNING]
 > TFAEL-OMNI disediakan hanya untuk **tujuan pendidikan**, **riset keamanan yang berizin**, dan **investigasi OSINT yang bersifat defensif**. Pengembang tidak bertanggung jawab atas penyalahgunaan, akibat yang tidak diinginkan, maupun tuntutan hukum yang timbul dari pemakaian perangkat lunak ini.
 
-Pengguna bertanggung jawab penuh atas cara perangkat lunak ini dipakai, termasuk kepatuhan terhadap hukum yang berlaku, misalnya UU ITE dan UU Pelindungan Data Pribadi. Fitur link pelacak (`/checkin`), force GPS ping melalui SMS biner, dan pengambilan data media sosial bersifat dual-use, sehingga hanya boleh dipakai dengan dasar hukum dan izin yang sah.
+Pengguna bertanggung jawab penuh atas cara perangkat lunak ini dipakai, termasuk kepatuhan terhadap hukum yang berlaku, misalnya UU ITE dan UU Pelindungan Data Pribadi. Fitur link pelacak (`/checkin`), force GPS ping melalui SMS biner, pengambilan data media sosial, dan geolokasi foto bersifat dual-use, sehingga hanya boleh dipakai dengan dasar hukum dan izin yang sah.
